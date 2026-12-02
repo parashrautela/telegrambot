@@ -14,6 +14,15 @@ test('a client name alone cannot activate a bot workflow', async () => {
   await assert.rejects(assignWorkflowToProject({ store, project, workflowId: 'TEST' }), /active, approved client/);
   assert.equal(data.Tasks.length, 0);
 });
+test('"Continue without a client" creates and starts a project with no client', async () => {
+  const { store, project, data, updates } = fixture();
+  await assert.rejects(createProjectShell({ store, projectId: 'P002', projectName: 'Site', clientName: '', startDateText: '2026-10-02', groupChatId: '-9' }), /Assign a client/);
+  await createProjectShell({ store, projectId: 'P002', projectName: 'Site', clientName: '', startDateText: '2026-10-02', groupChatId: '-9', withoutClient: true });
+  assert.equal(data.Projects.length, 1);
+  await assignWorkflowToProject({ store, project, workflowId: 'TEST', withoutClient: true });
+  assert.equal(data.Tasks.length, 1);
+  assert.equal(updates.at(-1).value.ClientTelegramID, '');
+});
 test('approved client identity is retained during task generation', async () => {
   const { store, project, data, updates } = fixture();
   data.GroupMembers.push({ GroupChatID: '-123', TelegramUserID: '42', AssignedName: 'Maya', AssignedRole: 'Client', MembershipStatus: 'Active' });

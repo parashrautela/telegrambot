@@ -17,6 +17,7 @@ test('web starts the canonical plan, announces once, blocks incomplete members a
   const post=async(input,secret=true)=>{const r=await original(`http://localhost:${server.address().port}/api/integrations/web/projects/start`,{method:'POST',headers:{'content-type':'application/json',...(secret?{authorization:'Bearer test-secret'}:{})},body:JSON.stringify({groupChatId:'-123',workflowId:'RESTORATION-V1',startDate:'2026-10-07',...input})});return {status:r.status,data:await r.json()};};
   assert.equal((await post({},false)).status,401);
   assert.equal((await post({})).status,409);assert.equal(data.Tasks.length,0);
+  assert.equal((await post({withoutClient:true})).status,409);assert.equal(data.Tasks.length,0); // still needs a team member
   members[1].AssignedRole='Designer';assert.equal((await post({startDate:'2026-99-99'})).status,400);
   holding=true;const first=post({});while(!release)await new Promise(resolve=>setTimeout(resolve,5));
   assert.equal((await post({})).status,409);release();

@@ -476,7 +476,9 @@ export function startWebBridge({ store, token, founderTelegramId }) {
         if (['Completed','Abandoned'].includes(project.Status)) return respond(res,409,{error:'This project is closed.'});
         await store.updateRow('Projects',project.rowNumber,{WebManaged:'Yes'});
         const roster = (await store.rows('GroupMembers')).filter((member)=>String(member.GroupChatID)===groupChatId && member.MembershipStatus==='Active');
-        if (roster.length < 2 || roster.some((member)=>!member.AssignedName || !member.AssignedRole) || !roster.some(member=>hasRole(member.AssignedRole,'Client')) || !roster.some(member=>isStaff(member.AssignedRole))) return respond(res,409,{error:'Assign at least one client and one team member, and finish all member profiles first.'});
+        // The founder chose "Continue without a client" on the web, so no Client role is required.
+        const withoutClient = input.withoutClient === true;
+        if ((!withoutClient && (roster.length < 2 || !roster.some(member=>hasRole(member.AssignedRole,'Client')))) || roster.some((member)=>!member.AssignedName || !member.AssignedRole) || !roster.some(member=>isStaff(member.AssignedRole))) return respond(res,409,{error:'Assign at least one client and one team member, and finish all member profiles first.'});
         // Web-added stages and custom tasks are not a template, so they never count as "a different workflow".
         let tasks = (await store.tasksForProject(project.ProjectID)).filter((task)=>!String(task.Status).startsWith('Archived') && !['WEB-CUSTOM',STAGE_WORKFLOW_ID].includes(task.WorkflowID));
         if (tasks.length && tasks.some((task)=>task.WorkflowID!==option.id)) return respond(res,409,{error:'This project already has a different workflow.'});
@@ -485,7 +487,7 @@ export function startWebBridge({ store, token, founderTelegramId }) {
           const startDate = input.startDate || project.StartDate;
           if (!isoDate(startDate)) return respond(res,400,{error:'Enter a valid start date.'});
           const client = roster.find((member)=>/\bclient\b/i.test(member.AssignedRole));
-          if (project.Status !== 'Active' || project.StartDate !== startDate) await store.updateRow('Projects',project.rowNumber,{StartDate:startDate,Status:'Active',WebManaged:'Yes',ClientName:client.AssignedName,ClientTelegramID:String(client.TelegramUserID),ClientTelegramIDs:roster.filter(member=>hasRole(member.AssignedRole,'Client')).map(member=>member.TelegramUserID).join(','),Notes:'Blank plan started from the web app'});
+          if (project.Status !== 'Active' || project.StartDate !== startDate) await store.updateRow('Projects',project.rowNumber,{StartDate:startDate,Status:'Active',WebManaged:'Yes',ClientName:client?.AssignedName || project.ClientName || '',ClientTelegramID:String(client?.TelegramUserID || ''),ClientTelegramIDs:roster.filter(member=>hasRole(member.AssignedRole,'Client')).map(member=>member.TelegramUserID).join(','),Notes:'Blank plan started from the web app'});
           let announcementStatus = project.WorkflowAnnouncementStatus || '';
           if (!announcementStatus) {
             await store.updateRow('Projects',project.rowNumber,{WorkflowAnnouncementStatus:'Sending'});
@@ -501,7 +503,7 @@ export function startWebBridge({ store, token, founderTelegramId }) {
         if (!tasks.length) {
           if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startDate || '') || !Number.isFinite(Date.parse(input.startDate)) || new Date(input.startDate).toISOString().slice(0,10)!==input.startDate) return respond(res,400,{error:'Enter a valid start date.'});
           await store.updateRow('Projects',project.rowNumber,{StartDate:input.startDate,WebManaged:'Yes'});
-          await assignWorkflowToProject({store,project:{...project,StartDate:input.startDate},workflowId:option.id,actorTelegramId:founderTelegramId});
+          await assignWorkflowToProject({store,project:{...project,StartDate:input.startDate},workflowId:option.id,actorTelegramId:founderTelegramId,withoutClient});
           tasks = (await store.tasksForProject(project.ProjectID)).filter((task)=>task.WorkflowID===option.id);
         }
         const expected = (await store.rows('WorkflowTemplates')).filter((row)=>row.WorkflowID===option.id);
@@ -525,14 +527,15 @@ export function startWebBridge({ store, token, founderTelegramId }) {
         const name = String(input.projectName || '').trim();
         const clientName = String(input.clientName || '').trim();
         const startDate = String(input.startDate || '').trim();
-        if (!/^-?\d+$/.test(groupChatId) || !name || !clientName || name.length > 120 || clientName.length > 100 || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return respond(res, 400, { error: 'Invalid project details.' });
+        const withoutClient = input.withoutClient === true;
+        if (!/^-?\d+$/.test(groupChatId) || !name || (!clientName && !withoutClient) || name.length > 120 || clientName.length > 100 || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return respond(res, 400, { error: 'Invalid project details.' });
         const group = (await store.rows('GroupRegistry')).find((item) => String(item.GroupChatID) === groupChatId);
         if (!group) return respond(res, 404, { error: 'Telegram group not found.' });
         let project = await store.projectForGroup(groupChatId);
         if (!project) {
           const ids = new Set((await store.rows('Projects')).map((item) => item.ProjectID));
           let number = 1; while (ids.has(`P${String(number).padStart(3, '0')}`)) number += 1;
-          await createProjectShell({ store, projectId: `P${String(number).padStart(3, '0')}`, projectName: name, clientName, startDateText: startDate, groupChatId, leaderTelegramId: founderTelegramId });
+          await createProjectShell({ store, projectId: `P${String(number).padStart(3, '0')}`, projectName: name, clientName, startDateText: startDate, groupChatId, leaderTelegramId: founderTelegramId, withoutClient });
           project = await store.projectForGroup(groupChatId);
           for (const member of (await store.rows('GroupMembers')).filter((item) => String(item.GroupChatID) === groupChatId && item.MembershipStatus === 'Active' && item.AssignedRole)) {
             if (await store.onboardingForMember(project.ProjectID, member.TelegramUserID)) continue;
