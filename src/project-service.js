@@ -11,9 +11,9 @@ function validStartDate(startDateText) {
   return startDate;
 }
 
-export async function createProjectShell({ store, projectId, projectName, clientName, startDateText, groupChatId, leaderTelegramId = '' }) {
+export async function createProjectShell({ store, projectId, projectName, clientName, startDateText, groupChatId, leaderTelegramId = '', withoutClient = false }) {
   if (!/^[A-Za-z0-9_-]+$/.test(projectId)) throw new Error('Project ID can contain only letters, numbers, hyphens, and underscores.');
-  if (!String(clientName || '').trim()) throw new Error('Assign a client before creating a project.');
+  if (!withoutClient && !String(clientName || '').trim()) throw new Error('Assign a client before creating a project.');
   const startDate = validStartDate(startDateText);
   const projects = await store.rows('Projects');
   if (projects.some((project) => project.ProjectID === projectId)) throw new Error(`Project ${projectId} already exists.`);
@@ -37,7 +37,7 @@ export async function createProjectShell({ store, projectId, projectName, client
   return { status: 'Awaiting client plan' };
 }
 
-export async function assignWorkflowToProject({ store, project, workflowId, clientName = '', actorTelegramId = '', replaceUntouchedLegacyPlan = false }) {
+export async function assignWorkflowToProject({ store, project, workflowId, clientName = '', actorTelegramId = '', replaceUntouchedLegacyPlan = false, withoutClient = false }) {
   // This guard is shared by web, bot callbacks, and the compatibility/demo helper.
   // A client name alone is not proof that a client has been assigned.
   const [groupMembers, onboardings] = await Promise.all([store.rows('GroupMembers'), store.rows('MemberOnboarding')]);
@@ -52,7 +52,8 @@ export async function assignWorkflowToProject({ store, project, workflowId, clie
   const assignedClient = project.ClientTelegramID
     ? candidates.find(member => member.telegramId === String(project.ClientTelegramID))
     : candidates.find(member => member.name?.trim().toLowerCase() === String(clientName || project.ClientName || '').trim().toLowerCase()) || candidates[0];
-  if (!assignedClient) throw new Error('An active, approved client must be assigned before selecting a workflow.');
+  // withoutClient: the founder chose "Continue without a client" on the web.
+  if (!assignedClient && !withoutClient) throw new Error('An active, approved client must be assigned before selecting a workflow.');
   const existingTasks = await store.tasksForProject(project.ProjectID);
   if (existingTasks.length && !replaceUntouchedLegacyPlan) throw new Error('This project already has a workflow assigned.');
   if (replaceUntouchedLegacyPlan && existingTasks.some((task) => task.WorkflowID !== 'HOUSE-V1' || task.Status !== 'Pending')) {
@@ -113,8 +114,8 @@ export async function assignWorkflowToProject({ store, project, workflowId, clie
     }
   }
   await store.updateRow('Projects', project.rowNumber, {
-    ClientName: assignedClient.name || clientName || project.ClientName,
-    ClientTelegramID: assignedClient.telegramId,
+    ClientName: assignedClient?.name || clientName || project.ClientName,
+    ClientTelegramID: assignedClient?.telegramId || '',
     ClientTelegramIDs: candidates.map(member=>member.telegramId).join(","),
     Status: 'Active',
     TargetEndDate: scheduledTargetEnd,
